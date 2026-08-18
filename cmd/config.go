@@ -63,6 +63,52 @@ var worktreeHooks Hooks
 // configFlag is the --config flag value (set by cobra).
 var configFlag string
 
+// gitConfigFn executes a `git config` invocation and returns its raw stdout.
+// It is a variable so tests can inject a fake implementation.
+var gitConfigFn = func(args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "color.config=never", "config"}, args...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// gitConfigKeys are the wt.* keys wt reads from git config, in canonical
+// (as-documented) form. git stores and reports them lowercased; matching is
+// always case-insensitive. Hook keys are multi-valued via `git config --add`.
+var gitConfigKeys = []string{
+	"wt.worktrees.root",
+	"wt.worktrees.strategy",
+	"wt.worktrees.pattern",
+	"wt.worktrees.separator",
+	"wt.hook.preCreate",
+	"wt.hook.postCreate",
+	"wt.hook.preCheckout",
+	"wt.hook.postCheckout",
+	"wt.hook.preRemove",
+	"wt.hook.postRemove",
+	"wt.hook.prePR",
+	"wt.hook.postPR",
+	"wt.hook.preMR",
+	"wt.hook.postMR",
+}
+
+// gitConfigHookKeys maps each lowercased wt.hook.* git config key to the
+// internal hook name used by the Hooks struct.
+var gitConfigHookKeys = map[string]string{
+	"wt.hook.precreate":    "pre_create",
+	"wt.hook.postcreate":   "post_create",
+	"wt.hook.precheckout":  "pre_checkout",
+	"wt.hook.postcheckout": "post_checkout",
+	"wt.hook.preremove":    "pre_remove",
+	"wt.hook.postremove":   "post_remove",
+	"wt.hook.prepr":        "pre_pr",
+	"wt.hook.postpr":       "post_pr",
+	"wt.hook.premr":        "pre_mr",
+	"wt.hook.postmr":       "post_mr",
+}
+
 // gitRepoRootFn returns the git repository root directory.
 // It is a variable so tests can inject a fake implementation.
 var gitRepoRootFn = defaultGitRepoRoot
@@ -80,6 +126,13 @@ func defaultGitRepoRoot() (string, error) {
 // defaultConfigTemplate is the content written by `wt config init`.
 const defaultConfigTemplate = `# wt configuration file
 # See: https://github.com/timvw/wt#configuration
+
+# Prefer git config? Set personal settings with
+#   wt config set wt.worktrees.root ~/dev/worktrees --global
+#   wt config add wt.hook.postCreate "cd $WT_PATH && npm install" --global
+# Git config (local > global > system) always wins over this file.
+# This file remains useful for team-shared defaults (commit a .wt.toml
+# alongside it, or drop the file entirely once settings live in git config).
 
 # Root directory for worktrees (default: ~/dev/worktrees)
 # root = "~/dev/worktrees"
@@ -144,8 +197,10 @@ func resolveConfigPath(flagValue string) string {
 	return filepath.Join(configDir(), "config.toml")
 }
 
-// loadWorktreeConfig loads configuration from file and environment variables.
-// Precedence: env vars > config file > defaults.
+// loadWorktreeConfig loads configuration from git config, config files, and
+// environment variables.
+// Precedence (highest first): env vars > git config --local > repo .wt.toml >
+// git config --global > git config --system > config file > defaults.
 func loadWorktreeConfig() {
 	// 1. Start with defaults
 	home, _ := os.UserHomeDir()
@@ -166,7 +221,7 @@ func loadWorktreeConfig() {
 	// Reset hooks
 	worktreeHooks = Hooks{}
 
-	// 2. Load config file
+	// 2. Load config file (personal settings, lowest precedence)
 	configFilePath = resolveConfigPath(configFlag)
 	configFileFound = false
 
@@ -194,7 +249,14 @@ func loadWorktreeConfig() {
 		}
 	}
 
-	// 3. Load repo-level .wt.toml (overrides global config, but NOT root)
+	// 3. Git config --system and --global (user defaults, above the config file)
+	for _, scope := range []string{"--system", "--global"} {
+		if cfg := readGitConfigScope(scope); len(cfg) > 0 {
+			applyGitConfigValues(cfg, strings.TrimPrefix(scope, "--"))
+		}
+	}
+
+	// 4. Load repo-level .wt.toml (team defaults, but NOT root)
 	configRepoPath = ""
 	configRepoFound = false
 
@@ -219,41 +281,26 @@ func loadWorktreeConfig() {
 					configSources.Separator = "repo config"
 				}
 				// Merge hooks: repo hooks override per-hook type, unset hooks keep global values
-				if len(repoCfg.Hooks.PreCreate) > 0 {
-					worktreeHooks.PreCreate = repoCfg.Hooks.PreCreate
-				}
-				if len(repoCfg.Hooks.PostCreate) > 0 {
-					worktreeHooks.PostCreate = repoCfg.Hooks.PostCreate
-				}
-				if len(repoCfg.Hooks.PreCheckout) > 0 {
-					worktreeHooks.PreCheckout = repoCfg.Hooks.PreCheckout
-				}
-				if len(repoCfg.Hooks.PostCheckout) > 0 {
-					worktreeHooks.PostCheckout = repoCfg.Hooks.PostCheckout
-				}
-				if len(repoCfg.Hooks.PreRemove) > 0 {
-					worktreeHooks.PreRemove = repoCfg.Hooks.PreRemove
-				}
-				if len(repoCfg.Hooks.PostRemove) > 0 {
-					worktreeHooks.PostRemove = repoCfg.Hooks.PostRemove
-				}
-				if len(repoCfg.Hooks.PrePR) > 0 {
-					worktreeHooks.PrePR = repoCfg.Hooks.PrePR
-				}
-				if len(repoCfg.Hooks.PostPR) > 0 {
-					worktreeHooks.PostPR = repoCfg.Hooks.PostPR
-				}
-				if len(repoCfg.Hooks.PreMR) > 0 {
-					worktreeHooks.PreMR = repoCfg.Hooks.PreMR
-				}
-				if len(repoCfg.Hooks.PostMR) > 0 {
-					worktreeHooks.PostMR = repoCfg.Hooks.PostMR
-				}
+				setHookValues("pre_create", repoCfg.Hooks.PreCreate)
+				setHookValues("post_create", repoCfg.Hooks.PostCreate)
+				setHookValues("pre_checkout", repoCfg.Hooks.PreCheckout)
+				setHookValues("post_checkout", repoCfg.Hooks.PostCheckout)
+				setHookValues("pre_remove", repoCfg.Hooks.PreRemove)
+				setHookValues("post_remove", repoCfg.Hooks.PostRemove)
+				setHookValues("pre_pr", repoCfg.Hooks.PrePR)
+				setHookValues("post_pr", repoCfg.Hooks.PostPR)
+				setHookValues("pre_mr", repoCfg.Hooks.PreMR)
+				setHookValues("post_mr", repoCfg.Hooks.PostMR)
 			}
 		}
 	}
 
-	// 4. Environment variables override config file and repo config
+	// 5. Git config --local (personal per-repo overrides, not committed)
+	if cfg := readGitConfigScope("--local"); len(cfg) > 0 {
+		applyGitConfigValues(cfg, "local")
+	}
+
+	// 6. Environment variables override everything
 	if v := os.Getenv("WORKTREE_ROOT"); v != "" {
 		worktreeRoot = v
 		configSources.Root = "env: WORKTREE_ROOT"
@@ -269,6 +316,97 @@ func loadWorktreeConfig() {
 	if v, ok := os.LookupEnv("WORKTREE_SEPARATOR"); ok {
 		worktreeSeparator = v
 		configSources.Separator = "env: WORKTREE_SEPARATOR"
+	}
+}
+
+// readGitConfigScope returns every wt.* value stored in a single git config
+// scope ("--local", "--global", or "--system"), keyed by lowercased key with
+// values in stored order. Returns nil when the scope has no wt.* entries or
+// cannot be read (e.g. --local outside a repository).
+func readGitConfigScope(scope string) map[string][]string {
+	out, err := gitConfigFn(scope, "-z", "--get-regexp", `^wt\.`)
+	if err != nil || out == "" {
+		return nil
+	}
+	return parseGitConfigEntries(out)
+}
+
+// parseGitConfigEntries parses `git config -z --get-regexp` output, where each
+// record is key, newline, value, NUL.
+func parseGitConfigEntries(raw string) map[string][]string {
+	entries := make(map[string][]string)
+	for _, rec := range strings.Split(raw, "\x00") {
+		if rec == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(rec, "\n")
+		if !ok {
+			continue
+		}
+		entries[key] = append(entries[key], value)
+	}
+	return entries
+}
+
+// applyGitConfigValues applies wt.* values from one git config scope to the
+// effective configuration. Higher-precedence scopes call this later, so their
+// values win.
+func applyGitConfigValues(cfg map[string][]string, scope string) {
+	if values := cfg["wt.worktrees.root"]; len(values) > 0 && values[0] != "" {
+		worktreeRoot = expandHome(values[0])
+		configSources.Root = gitConfigSourceLabel(scope, "wt.worktrees.root")
+	}
+	if values := cfg["wt.worktrees.strategy"]; len(values) > 0 && values[0] != "" {
+		worktreeStrategy = strings.ToLower(strings.TrimSpace(values[0]))
+		configSources.Strategy = gitConfigSourceLabel(scope, "wt.worktrees.strategy")
+	}
+	if values := cfg["wt.worktrees.pattern"]; len(values) > 0 && values[0] != "" {
+		worktreePattern = strings.TrimSpace(values[0])
+		configSources.Pattern = gitConfigSourceLabel(scope, "wt.worktrees.pattern")
+	}
+	if values := cfg["wt.worktrees.separator"]; len(values) > 0 {
+		worktreeSeparator = values[0]
+		configSources.Separator = gitConfigSourceLabel(scope, "wt.worktrees.separator")
+	}
+	for gitKey, hookName := range gitConfigHookKeys {
+		if values := cfg[gitKey]; len(values) > 0 {
+			setHookValues(hookName, values)
+		}
+	}
+}
+
+// gitConfigSourceLabel is the source label reported by `wt config show` for a
+// value that came from git config.
+func gitConfigSourceLabel(scope, key string) string {
+	return fmt.Sprintf("git config (%s): %s", scope, key)
+}
+
+// setHookValues replaces the commands for one hook type, ignoring empty lists.
+func setHookValues(name string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	switch name {
+	case "pre_create":
+		worktreeHooks.PreCreate = values
+	case "post_create":
+		worktreeHooks.PostCreate = values
+	case "pre_checkout":
+		worktreeHooks.PreCheckout = values
+	case "post_checkout":
+		worktreeHooks.PostCheckout = values
+	case "pre_remove":
+		worktreeHooks.PreRemove = values
+	case "post_remove":
+		worktreeHooks.PostRemove = values
+	case "pre_pr":
+		worktreeHooks.PrePR = values
+	case "post_pr":
+		worktreeHooks.PostPR = values
+	case "pre_mr":
+		worktreeHooks.PreMR = values
+	case "post_mr":
+		worktreeHooks.PostMR = values
 	}
 }
 

@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -317,6 +318,7 @@ func TestLoadWorktreeConfig(t *testing.T) {
 	origConfigFilePath := configFilePath
 	origConfigFileFound := configFileFound
 	origConfigSources := configSources
+	origGitConfigFn := gitConfigFn
 	origEnvRoot := os.Getenv("WORKTREE_ROOT")
 	origEnvStrategy := os.Getenv("WORKTREE_STRATEGY")
 	origEnvPattern := os.Getenv("WORKTREE_PATTERN")
@@ -330,11 +332,17 @@ func TestLoadWorktreeConfig(t *testing.T) {
 		configFilePath = origConfigFilePath
 		configFileFound = origConfigFileFound
 		configSources = origConfigSources
+		gitConfigFn = origGitConfigFn
 		os.Setenv("WORKTREE_ROOT", origEnvRoot)
 		os.Setenv("WORKTREE_STRATEGY", origEnvStrategy)
 		os.Setenv("WORKTREE_PATTERN", origEnvPattern)
 		os.Setenv("WT_CONFIG", origEnvConfig)
 	})
+
+	// Isolate tests from any wt.* keys in the host's real git config.
+	gitConfigFn = func(args ...string) (string, error) {
+		return "", errors.New("stubbed git config")
+	}
 
 	t.Run("loads defaults when no config file", func(t *testing.T) {
 		os.Setenv("WORKTREE_ROOT", "")
@@ -525,6 +533,7 @@ func TestLoadWorktreeConfigRepoConfig(t *testing.T) {
 	origRepoPath := configRepoPath
 	origRepoFound := configRepoFound
 	origGitRepoRootFn := gitRepoRootFn
+	origGitConfigFn := gitConfigFn
 	origEnvRoot := os.Getenv("WORKTREE_ROOT")
 	origEnvStrategy := os.Getenv("WORKTREE_STRATEGY")
 	origEnvPattern := os.Getenv("WORKTREE_PATTERN")
@@ -544,6 +553,7 @@ func TestLoadWorktreeConfigRepoConfig(t *testing.T) {
 		configRepoPath = origRepoPath
 		configRepoFound = origRepoFound
 		gitRepoRootFn = origGitRepoRootFn
+		gitConfigFn = origGitConfigFn
 		os.Setenv("WORKTREE_ROOT", origEnvRoot)
 		os.Setenv("WORKTREE_STRATEGY", origEnvStrategy)
 		os.Setenv("WORKTREE_PATTERN", origEnvPattern)
@@ -562,6 +572,10 @@ func TestLoadWorktreeConfigRepoConfig(t *testing.T) {
 		os.Unsetenv("WORKTREE_SEPARATOR")
 		os.Setenv("WT_CONFIG", "/nonexistent/config.toml")
 		configFlag = ""
+		// Isolate tests from any wt.* keys in the host's real git config.
+		gitConfigFn = func(args ...string) (string, error) {
+			return "", errors.New("stubbed git config")
+		}
 	}
 
 	t.Run("repo config overrides global config", func(t *testing.T) {

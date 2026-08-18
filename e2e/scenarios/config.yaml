@@ -93,3 +93,103 @@ scenarios:
         expect:
           exit_code: 0
           output_contains: "parent-branches"
+
+  - name: config_git_list_empty
+    description: Config list reports when no wt.* keys are stored
+    skip_shellenv: true
+    steps:
+      - run: $WT_BIN config list
+        expect:
+          exit_code: 0
+          output_contains: "No wt.* keys found"
+
+  - name: config_git_set_affects_show
+    description: Config set stores strategy in git config which config show reflects
+    skip_shellenv: true
+    steps:
+      - run: $WT_BIN config set wt.worktrees.strategy sibling-repo
+        expect:
+          exit_code: 0
+          output_contains: "Set wt.worktrees.strategy = sibling-repo"
+      - run: $WT_BIN config show
+        expect:
+          exit_code: 0
+          output_contains: "sibling-repo"
+      - run: $WT_BIN config show
+        expect:
+          exit_code: 0
+          output_contains: "git config (local): wt.worktrees.strategy"
+
+  - name: config_git_beats_repo_config_toml
+    description: Local git config overrides the repo .wt.toml
+    skip_shellenv: true
+    setup:
+      - create_file:
+          path: .wt.toml
+          content: |
+            strategy = "parent-worktrees"
+    steps:
+      - run: $WT_BIN config show
+        expect:
+          exit_code: 0
+          output_contains: "parent-worktrees"
+      - run: $WT_BIN config set wt.worktrees.strategy sibling-repo
+        expect:
+          exit_code: 0
+      - run: $WT_BIN config show
+        expect:
+          exit_code: 0
+          output_contains: "sibling-repo"
+      - run: $WT_BIN config show
+        expect:
+          exit_code: 0
+          output_contains: "git config (local)"
+
+  - name: config_git_add_hook
+    description: Config add appends multi-valued hook commands to git config
+    skip_shellenv: true
+    steps:
+      - run: $WT_BIN config add wt.hook.postCreate "echo one"
+        expect:
+          exit_code: 0
+          output_contains: "Added wt.hook.postCreate"
+      - run: $WT_BIN config add wt.hook.postCreate "echo two"
+        expect:
+          exit_code: 0
+      - run: $WT_BIN config list
+        expect:
+          exit_code: 0
+          output_contains: "wt.hook.postCreate = echo one (local)"
+      - run: $WT_BIN config list
+        expect:
+          exit_code: 0
+          output_contains: "wt.hook.postCreate = echo two (local)"
+
+  - name: config_git_get_and_unset
+    description: Config get reads values and unset removes them
+    skip_shellenv: true
+    steps:
+      - run: $WT_BIN config set wt.worktrees.separator "-"
+        expect:
+          exit_code: 0
+      - run: $WT_BIN config get wt.worktrees.separator
+        expect:
+          exit_code: 0
+          output_contains: "-"
+      - run: $WT_BIN config unset wt.worktrees.separator
+        expect:
+          exit_code: 0
+          output_contains: "Unset wt.worktrees.separator"
+      - run: $WT_BIN config get wt.worktrees.separator
+        expect:
+          exit_code: 1
+          output_contains: "is not set"
+
+  - name: config_git_unknown_key_rejected
+    description: Config set rejects keys wt does not read
+    skip_shellenv: true
+    steps:
+      - run: $WT_BIN config set wt.worktrees.prefix wt-
+        expect:
+          exit_code: 1
+          output_contains: "unknown wt config key"

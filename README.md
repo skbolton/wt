@@ -24,6 +24,7 @@ Inspired by [haacked/dotfiles/tree-me](https://github.com/haacked/dotfiles/blob/
 - **Color-coded status output** — green (clean), red (dirty), yellow (ahead/behind), bold cyan (current); respects `NO_COLOR=1` and auto-strips colors when piped
 - **CI/CD status integration** — `wt status --ci` shows pipeline status (✓/✗/●) per branch via `gh` or `glab` CLI
 - **Per-repo `.wt.toml` config** — override global settings (strategy, hooks, etc.) on a per-repository basis
+- **Git config storage** — personal settings via `wt.*` keys in git config (`wt config set/add/get/unset/list`), no config file to maintain or gitignore
 - Shell integration with auto-cd functionality
 - Tab completion for Bash, Zsh, and Fish
 
@@ -106,11 +107,20 @@ wt --help                         # show help
 
 ```bash
 wt info                           # show active strategy, pattern, variables
-wt config show                    # show effective config with sources (global + repo .wt.toml)
+wt config show                    # show effective config with sources
 wt config init                    # create a default config file
 wt config path                    # print the config file path
+wt config set wt.worktrees.root "~/dev/worktrees" --global   # personal settings in git config
+wt config add wt.hook.postCreate "cd $WT_PATH && npm install"  # hooks via git config
+wt config list                    # show wt.* keys stored in git config
 # Place a .wt.toml in a repo root to override global config for that repo
 ```
+
+Personal settings can live entirely in git config (`wt.*` keys), so no config
+file needs to be maintained or gitignored. `wt config set/add/get/unset` are
+thin wrappers over `git config`; use `--global` for all-repo defaults and
+`--local` (the default) for per-repo overrides. See
+[Configuration](docs/configuration.md#settings) for the full key reference.
 
 On case-insensitive filesystems such as the default macOS APFS setup, mixed-case branch
 prefixes can produce confusing worktree paths. For example, `Feature/foo` and
@@ -168,7 +178,7 @@ See [docs/examples.md](docs/examples.md#ai-assistants-and-editors) for hooks tha
 
 | Topic | Description |
 | --- | --- |
-| [Configuration](docs/configuration.md) | Config file, strategies, patterns, separator, hooks, per-repo `.wt.toml` |
+| [Configuration](docs/configuration.md) | Git config keys, config file, strategies, patterns, separator, hooks, per-repo `.wt.toml` |
 | [Examples](docs/examples.md) | Claude Code + tmux, multi-repo workflows, environment variables |
 | [Installation](docs/installation.md) | All platforms, shell integration, building from source |
 | [Development](docs/development.md) | Building, testing, running from source |

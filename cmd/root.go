@@ -117,6 +117,14 @@ func init() {
 	configCmd.AddCommand(configInitCmd)
 	configCmd.AddCommand(configShowCmd)
 	configCmd.AddCommand(configPathCmd)
+	configCmd.AddCommand(configSetCmd)
+	configCmd.AddCommand(configAddCmd)
+	configCmd.AddCommand(configGetCmd)
+	configCmd.AddCommand(configUnsetCmd)
+	configCmd.AddCommand(configListCmd)
+	configCmd.PersistentFlags().BoolVar(&configFlagLocal, "local", false, "Use the repository-local git config (.git/config)")
+	configCmd.PersistentFlags().BoolVar(&configFlagGlobal, "global", false, "Use the user-global git config (~/.gitconfig)")
+	configCmd.PersistentFlags().BoolVar(&configFlagSystem, "system", false, "Use the system-wide git config (/etc/gitconfig)")
 }
 
 func buildRootCmdLong() string {
@@ -135,7 +143,9 @@ Pattern:  %s
 Root:     %s
 
 Run 'wt info' to see available strategies and pattern variables.
-Set WORKTREE_ROOT, WORKTREE_STRATEGY, and WORKTREE_PATTERN to customize.`,
+Set WORKTREE_ROOT, WORKTREE_STRATEGY, and WORKTREE_PATTERN to customize,
+or store personal settings in git config (wt.worktrees.*, wt.hook.*) with
+'wt config set' and 'wt config add'.`,
 		worktreeStrategy,
 		pattern,
 		worktreeRoot,

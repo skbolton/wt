@@ -1,49 +1,129 @@
 # Configuration
 
-## Configuration File
+`wt` accepts configuration in two interchangeable forms: git config and a TOML config file.
 
-`wt` supports an optional TOML configuration file. Use `wt config` commands to manage it:
+Every setting works through either form, so choose the style that fits your workflow. Git config is convenient for personal preferences, because git manages the storage and there is no file to create, maintain, or gitignore. A config file is convenient for shared defaults: commit a `.wt.toml` in the repository root and the whole team gets the same layout.
 
-```bash
-wt config init          # Create a default config file
-wt config init --force  # Overwrite existing config file
-wt config show          # Show effective configuration with sources
-wt config path          # Print the config file path
-```
+## Two Ways to Configure
 
-**File location** (in order of priority):
+### Config file
 
-1. `--config` flag: `wt --config /path/to/config.toml <command>`
-2. `WT_CONFIG` environment variable
-3. Default: `~/.config/wt/config.toml` (respects `$XDG_CONFIG_HOME`; `%AppData%\wt\config.toml` on Windows)
-
-**Example config file** (`~/.config/wt/config.toml`):
+A TOML file with `root`, `strategy`, `pattern`, and `separator` settings plus an optional `[hooks]` section. Personal defaults live at `~/.config/wt/config.toml`, and repo-level defaults live in `.wt.toml` at the repository root.
 
 ```toml
-# Root directory for worktrees (default: ~/dev/worktrees)
-root = "~/projects/worktrees"
-
-# Worktree placement strategy
+# ~/.config/wt/config.toml or ./.wt.toml
+root = "~/dev/worktrees"
 strategy = "sibling-repo"
+separator = "-"
 
-# Separator replaces "/" and "\" in value variables ({.branch}, {.repo.Owner}, {.env.*})
-# Default "/" preserves slashes (nested dirs). Set to "-" or "_" for flat paths.
-# separator = "/"
+[hooks]
+post_create = ["cd $WT_PATH && npm install"]
+```
 
-# Custom pattern (used when strategy = "custom", or to override any strategy's default)
-# pattern = "{.worktreeRoot}/{.repo.Name}/{.branch}"
+Manage it with `wt config init` (create a config file), `wt config show` (show the effective configuration and where each value came from), and `wt config path` (print the config file path). The file is resolved by the `--config` flag, then the `WT_CONFIG` environment variable, then the default location above.
+
+### Git config
+
+The same settings as `wt.*` keys in git config, scoped with `--local` (this repository's `.git/config`, the default), `--global` (`~/.gitconfig`), or `--system` (`/etc/gitconfig`):
+
+```bash
+wt config set wt.worktrees.strategy sibling-repo            # this repo only
+wt config set wt.worktrees.root "~/dev/worktrees" --global  # every repo
+wt config add wt.hook.postCreate "cd $WT_PATH && npm install"  # hook commands
+wt config list                                              # show all wt.* keys
+wt config get wt.worktrees.strategy                         # read a value back
+wt config unset wt.hook.postCreate
 ```
 
 ## Precedence
 
 Configuration values are resolved in this order (highest priority first):
 
-1. **CLI flags** (`--config`)
-2. **Environment variables** (`WORKTREE_ROOT`, `WORKTREE_STRATEGY`, `WORKTREE_PATTERN`, `WORKTREE_SEPARATOR`)
-3. **Config file** (`~/.config/wt/config.toml`)
-4. **Built-in defaults**
+1. **Environment variables** (`WORKTREE_ROOT`, `WORKTREE_STRATEGY`, `WORKTREE_PATTERN`, `WORKTREE_SEPARATOR`)
+2. **Git config `--local`** (`wt.*` keys in `.git/config`)
+3. **Repo config file** (`.wt.toml` in the repo root — except `root`, which stays personal)
+4. **Git config `--global` / `--system`** (`wt.*` keys)
+5. **Config file** (`~/.config/wt/config.toml`)
+6. **Built-in defaults**
 
-Run `wt config show` to see the effective value and source of each setting.
+The `--config` flag and `WT_CONFIG` environment variable only choose which config file is read; they do not change where it sits in this order. Git config always wins over config files at the same scope, and per-repo `.git/config` beats the committed `.wt.toml`. Run `wt config show` to see the effective value and source of each setting, or `wt config list` to see the raw `wt.*` keys stored in git config.
+
+## Settings
+
+Every setting is available in both forms. The table maps them, and the sections below describe each one.
+
+| Setting | Config file | Git config | Multiple values |
+| --- | --- | --- | --- |
+| `root` | `root` | `wt.worktrees.root` | |
+| `strategy` | `strategy` | `wt.worktrees.strategy` | |
+| `pattern` | `pattern` | `wt.worktrees.pattern` | |
+| `separator` | `separator` | `wt.worktrees.separator` | |
+| hooks | `[hooks].post_create` etc. | `wt.hook.postCreate` etc. | ✓ each entry or `wt config add` appends one command |
+
+### `root`
+
+Where worktrees live. Defaults to `~/dev/worktrees`.
+
+```toml
+root = "~/dev/worktrees"
+```
+
+```bash
+wt config set wt.worktrees.root "~/dev/worktrees" --global
+```
+
+A repo-level `.wt.toml` ignores `root`, because where one person keeps worktrees is personal. Set it per repo with `wt.worktrees.root` in `--local` git config instead.
+
+### `strategy`
+
+Where a worktree is placed relative to the main checkout. Defaults to `global`. Valid values: `global`, `sibling-repo`, `parent-branches`, `parent-worktrees`, `parent-dotdir`, `inside-dotdir`, `custom`. See [Strategies & Patterns](#strategies--patterns).
+
+```toml
+strategy = "sibling-repo"
+```
+
+```bash
+wt config set wt.worktrees.strategy sibling-repo
+```
+
+### `pattern`
+
+A custom placement pattern, used with `strategy = "custom"` or to override any strategy's default. Pattern variables are described in [Strategies & Patterns](#strategies--patterns).
+
+```toml
+pattern = "{.worktreeRoot}/custom/{.branch}"
+```
+
+```bash
+wt config set wt.worktrees.pattern "{.worktreeRoot}/custom/{.branch}"
+```
+
+### `separator`
+
+Replaces `/` and `\` in value variables such as `{.branch}` so branch names map onto path components. Default `/` keeps slashes, which nest directories; `-` or `_` flattens them. See [Separator](#separator).
+
+```toml
+separator = "-"
+```
+
+```bash
+wt config set wt.worktrees.separator "-"
+```
+
+### hooks
+
+Commands run before or after operations, one list per hook type. Hooks are multi-valued: every TOML entry or `wt config add` appends a command, and they run in order. Pre-hooks abort the operation on failure; post-hooks warn only. See [Hooks](#hooks) for the full list and the environment variables available to commands.
+
+```toml
+[hooks]
+post_create = ["cd $WT_PATH && npm install"]
+pre_remove = ["cd $WT_PATH && npm run clean"]
+```
+
+```bash
+wt config add wt.hook.postCreate "cd $WT_PATH && npm install"
+wt config add wt.hook.preRemove "cd $WT_PATH && npm run clean"
+```
 
 ## Strategies & Patterns
 
@@ -127,7 +207,7 @@ worktree root on a case-sensitive filesystem.
 
 ## Hooks
 
-Hooks let you run custom commands before or after `wt` operations. Define them in the `[hooks]` section of your config file:
+Hooks let you run custom commands before or after `wt` operations. Define them in the `[hooks]` section of your config file, or as `wt.hook.*` git config keys — [Settings](#settings) shows the same hook written in both styles. Each hook is a list of commands; every TOML entry or `wt config add` appends one, and they run in order.
 
 ![wt hooks](wt-hooks.gif)
 
